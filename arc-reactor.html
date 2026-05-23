@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>2. Arc reactor disc</title>
+  <link rel="stylesheet" href="./_shared.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <a href="./">&larr; Back</a>
+    <h1>2 · Arc reactor</h1>
+    <span class="spacer"></span>
+  </header>
+
+  <div class="stage" id="stage"></div>
+
+  <div class="statebar" id="statebar">
+    <button data-state="idle">Idle</button>
+    <button data-state="listening">Listen</button>
+    <button data-state="thinking">Think</button>
+    <button data-state="speaking" class="active">Speak</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+    import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+    import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+
+    const stage = document.getElementById("stage");
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(stage.clientWidth, stage.clientHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.2;
+    stage.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(38, stage.clientWidth/stage.clientHeight, 0.1, 100);
+    camera.position.set(0, 1.2, 5.2);
+    camera.lookAt(0, 0, 0);
+
+    // Lighting — accent rim + soft fill.
+    scene.add(new THREE.AmbientLight(0x0a1626, 1));
+    const key = new THREE.PointLight(0x4fc3f7, 4, 12);
+    key.position.set(2, 3, 3);
+    scene.add(key);
+    const rim = new THREE.PointLight(0x29b6f6, 3, 12);
+    rim.position.set(-3, -1, -2);
+    scene.add(rim);
+
+    // ── Core glowing disc ─────────────────────────────────────────────
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xb3e5fc });
+    const core = new THREE.Mesh(new THREE.CircleGeometry(0.42, 64), coreMat);
+    scene.add(core);
+
+    const coreGlow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.7, 64),
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: { uTime: { value: 0 } },
+        vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+        fragmentShader: `
+          uniform float uTime;
+          varying vec2 vUv;
+          void main(){
+            vec2 c = vUv - 0.5;
+            float d = length(c);
+            float pulse = 0.85 + 0.15 * sin(uTime * 2.5);
+            float a = smoothstep(0.5, 0.0, d) * pulse;
+            gl_FragColor = vec4(0.7, 0.91, 0.99, a);
+          }
+        `,
+      }),
+    );
+    coreGlow.position.z = -0.005;
+    scene.add(coreGlow);
+
+    // ── Stacked rings ─────────────────────────────────────────────────
+    // Each ring is a torus with its own radius, rotation speed, color.
+    const ringDefs = [
+      { r: 0.95, tube: 0.025, color: 0x29b6f6, speed:  0.7, axis: "z", segments: 64 },
+      { r: 1.15, tube: 0.012, color: 0x4fc3f7, speed: -0.4, axis: "z", segments: 96 },
+      { r: 1.35, tube: 0.018, color: 0x1565c0, speed:  0.3, axis: "z", segments: 64 },
+      { r: 1.55, tube: 0.008, color: 0xb3e5fc, speed: -0.5, axis: "z", segments: 128 },
+    ];
+    const rings = [];
+    for (const d of ringDefs){
+      const geom = new THREE.TorusGeometry(d.r, d.tube, 12, d.segments);
+      const mat  = new THREE.MeshStandardMaterial({
+        color: d.color, emissive: d.color, emissiveIntensity: 1.4,
+        metalness: 0.6, roughness: 0.25,
+      });
+      const m = new THREE.Mesh(geom, mat);
+      m.userData = d;
+      scene.add(m);
+      rings.push(m);
+    }
+
+    // ── Cardinal pylons — short bars at 0/90/180/270 on the inner ring.
+    const pylonGroup = new THREE.Group();
+    for (let i = 0; i < 8; i++){
+      const angle = (i / 8) * Math.PI * 2;
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.18, 0.08),
+        new THREE.MeshStandardMaterial({
+          color: 0x4fc3f7, emissive: 0x29b6f6, emissiveIntensity: 1.2,
+          metalness: 0.7, roughness: 0.3,
+        }),
+      );
+      bar.position.set(Math.cos(angle)*0.78, Math.sin(angle)*0.78, 0);
+      bar.rotation.z = angle + Math.PI/2;
+      pylonGroup.add(bar);
+    }
+    scene.add(pylonGroup);
+
+    // ── Energy spokes (Tron-arcs) inside core ─────────────────────────
+    const arcGroup = new THREE.Group();
+    for (let i = 0; i < 6; i++){
+      const arc = new THREE.Mesh(
+        new THREE.RingGeometry(0.18, 0.20, 32, 1, 0, Math.PI/3),
+        new THREE.MeshBasicMaterial({
+          color: 0xe1f5fe, transparent: true, opacity: 0.85,
+          side: THREE.DoubleSide,
+        }),
+      );
+      arc.rotation.z = (i / 6) * Math.PI * 2;
+      arcGroup.add(arc);
+    }
+    arcGroup.position.z = 0.01;
+    scene.add(arcGroup);
+
+    // ── Tilt the whole thing so rings catch the light edge-on/face-on ─
+    const disc = new THREE.Group();
+    [core, coreGlow, ...rings, pylonGroup, arcGroup].forEach((o)=>{
+      scene.remove(o); disc.add(o);
+    });
+    disc.rotation.x = -0.35;
+    scene.add(disc);
+
+    // ── Bloom ─────────────────────────────────────────────────────────
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloom = new UnrealBloomPass(
+      new THREE.Vector2(stage.clientWidth, stage.clientHeight),
+      0.95, 0.5, 0.0,
+    );
+    composer.addPass(bloom);
+
+    // ── State machine ─────────────────────────────────────────────────
+    let state = "speaking";
+    const stateParams = {
+      idle:      { spin: 0.3, pulse: 0.5, bloom: 0.4,  emissive: 0.8 },
+      listening: { spin: 0.8, pulse: 1.0, bloom: 0.7,  emissive: 1.2 },
+      thinking:  { spin: 1.4, pulse: 1.3, bloom: 0.55, emissive: 1.0 },
+      speaking:  { spin: 1.0, pulse: 1.8, bloom: 1.1,  emissive: 1.6 },
+    };
+    function setState(s){
+      state = s;
+      for (const btn of document.querySelectorAll(".statebar button"))
+        btn.classList.toggle("active", btn.dataset.state === s);
+    }
+    for (const btn of document.querySelectorAll(".statebar button"))
+      btn.addEventListener("click", () => setState(btn.dataset.state));
+
+    // ── Drag to rotate ────────────────────────────────────────────────
+    let targetTilt = { x: -0.35, y: 0 };
+    let dragging = false; let last = { x:0, y:0 };
+    stage.addEventListener("pointerdown", (e)=>{
+      dragging = true; last = { x: e.clientX, y: e.clientY };
+      stage.setPointerCapture(e.pointerId);
+    });
+    stage.addEventListener("pointermove", (e)=>{
+      if (!dragging) return;
+      targetTilt.y += (e.clientX - last.x) * 0.005;
+      targetTilt.x += (e.clientY - last.y) * 0.005;
+      targetTilt.x = Math.max(-1.2, Math.min(0.4, targetTilt.x));
+      last = { x: e.clientX, y: e.clientY };
+    });
+    stage.addEventListener("pointerup", ()=>{ dragging = false; });
+
+    function resize(){
+      const w = stage.clientWidth, h = stage.clientHeight;
+      renderer.setSize(w, h); composer.setSize(w, h);
+      camera.aspect = w/h; camera.updateProjectionMatrix();
+    }
+    window.addEventListener("resize", resize);
+
+    const clock = new THREE.Clock();
+    function animate(){
+      const dt = clock.getDelta();
+      const t  = clock.getElapsedTime();
+      const p  = stateParams[state];
+
+      coreGlow.material.uniforms.uTime.value = t * p.pulse;
+      core.scale.setScalar(1 + 0.06 * Math.sin(t * 2.0 * p.pulse));
+
+      for (const r of rings){
+        r.rotation.z += dt * r.userData.speed * p.spin;
+      }
+      pylonGroup.rotation.z -= dt * 0.2 * p.spin;
+      arcGroup.rotation.z   += dt * 1.8 * p.spin;
+
+      // Emissive throb on rings + pylons.
+      const emis = p.emissive * (0.9 + 0.1 * Math.sin(t * 3.0));
+      for (const r of rings) r.material.emissiveIntensity = emis;
+      pylonGroup.children.forEach((c)=> c.material.emissiveIntensity = emis);
+
+      bloom.strength += (p.bloom - bloom.strength) * 0.05;
+
+      disc.rotation.x += (targetTilt.x - disc.rotation.x) * 0.06;
+      disc.rotation.y += (targetTilt.y - disc.rotation.y) * 0.06;
+
+      composer.render();
+      requestAnimationFrame(animate);
+    }
+    animate();
+  </script>
+</body>
+</html>

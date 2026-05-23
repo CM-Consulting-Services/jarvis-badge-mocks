@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>3. Holographic ring stack</title>
+  <link rel="stylesheet" href="./_shared.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <a href="./">&larr; Back</a>
+    <h1>3 · Holo rings</h1>
+    <span class="spacer"></span>
+  </header>
+
+  <div class="stage" id="stage"></div>
+
+  <div class="statebar" id="statebar">
+    <button data-state="idle">Idle</button>
+    <button data-state="listening">Listen</button>
+    <button data-state="thinking">Think</button>
+    <button data-state="speaking" class="active">Speak</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+    import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+    import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+
+    const stage = document.getElementById("stage");
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(stage.clientWidth, stage.clientHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    stage.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(40, stage.clientWidth/stage.clientHeight, 0.1, 100);
+    camera.position.set(0, 0, 5.5);
+
+    // ── Hologram ring shader: dashed, additive, edge-fading ───────────
+    function ringMat(color){
+      return new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uColor: { value: new THREE.Color(color) },
+          uTime:  { value: 0 },
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          varying vec3 vNormal;
+          void main(){
+            vUv = uv;
+            vNormal = normalize(normalMatrix * normal);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor;
+          uniform float uTime;
+          varying vec2 vUv;
+          varying vec3 vNormal;
+          void main(){
+            // Dashed pattern around the ring (uv.x runs 0..1 along the circumference).
+            float dash = step(0.55, fract(vUv.x * 24.0 + uTime * 0.4));
+            // Fade at the top/bottom edges of the torus.
+            float edge = smoothstep(0.0, 0.15, vUv.y) * smoothstep(1.0, 0.85, vUv.y);
+            // Subtle scanline shimmer.
+            float scan = 0.7 + 0.3 * sin(vUv.x * 80.0 + uTime * 3.0);
+            float a = dash * edge * scan;
+            gl_FragColor = vec4(uColor, a);
+          }
+        `,
+      });
+    }
+
+    // Several rings, each on a different rotation axis.
+    const rings = [];
+    const ringConfigs = [
+      { r: 1.4, tube: 0.04, color: 0x29b6f6, axis: new THREE.Vector3(0, 1, 0), speed: 0.5 },
+      { r: 1.6, tube: 0.03, color: 0x4fc3f7, axis: new THREE.Vector3(1, 0.3, 0).normalize(),  speed: -0.35 },
+      { r: 1.8, tube: 0.025, color: 0x7e57c2, axis: new THREE.Vector3(0.3, 1, 0.5).normalize(), speed: 0.25 },
+      { r: 2.0, tube: 0.02,  color: 0xb3e5fc, axis: new THREE.Vector3(1, 0.6, 0.3).normalize(), speed: -0.18 },
+    ];
+    for (const c of ringConfigs){
+      const m = new THREE.Mesh(
+        new THREE.TorusGeometry(c.r, c.tube, 16, 256),
+        ringMat(c.color),
+      );
+      m.userData = c;
+      scene.add(m);
+      rings.push(m);
+    }
+
+    // ── Inner orb (subtle Fresnel hologram core) ──────────────────────
+    const orb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.9, 64, 64),
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: { uTime: { value: 0 }, uIntensity: { value: 1 } },
+        vertexShader: `
+          varying vec3 vNormal;
+          varying vec3 vWorld;
+          void main(){
+            vNormal = normalize(normalMatrix * normal);
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+            gl_Position = projectionMatrix * mv;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uIntensity;
+          varying vec3 vNormal;
+          varying vec3 vWorld;
+          void main(){
+            vec3 view = normalize(cameraPosition - vWorld);
+            float f = pow(1.0 - max(dot(vNormal, view), 0.0), 3.0);
+            float scan = 0.5 + 0.5 * sin(vWorld.y * 30.0 + uTime * 2.0);
+            vec3 col = mix(vec3(0.16, 0.45, 0.95), vec3(0.7, 0.91, 0.99), f);
+            float a = f * (0.5 + 0.5 * scan) * uIntensity * 0.7;
+            gl_FragColor = vec4(col, a);
+          }
+        `,
+      }),
+    );
+    scene.add(orb);
+
+    // ── Floating J.A.R.V.I.S text via canvas texture ──────────────────
+    function textTexture(text){
+      const c = document.createElement("canvas");
+      c.width = 1024; c.height = 256;
+      const ctx = c.getContext("2d");
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.font = "600 130px -apple-system, 'Segoe UI', system-ui, sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "#b3e5fc";
+      ctx.shadowColor = "#29b6f6"; ctx.shadowBlur = 22;
+      ctx.fillText(text, c.width/2, c.height/2);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      return tex;
+    }
+    const labelMat = new THREE.MeshBasicMaterial({
+      map: textTexture("J.A.R.V.I.S"),
+      transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const label = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.55), labelMat);
+    scene.add(label);
+
+    const subMat = new THREE.MeshBasicMaterial({
+      map: textTexture("SPEAKING"),
+      transparent: true, depthWrite: false, opacity: 0.75,
+      blending: THREE.AdditiveBlending,
+    });
+    const subLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.3), subMat);
+    subLabel.position.y = -0.42;
+    scene.add(subLabel);
+
+    function setSubLabel(text){
+      subMat.map.dispose();
+      subMat.map = textTexture(text.toUpperCase());
+      subMat.needsUpdate = true;
+    }
+
+    // ── Bloom ─────────────────────────────────────────────────────────
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloom = new UnrealBloomPass(
+      new THREE.Vector2(stage.clientWidth, stage.clientHeight),
+      0.8, 0.6, 0.0,
+    );
+    composer.addPass(bloom);
+
+    // ── State machine ─────────────────────────────────────────────────
+    let state = "speaking";
+    const stateParams = {
+      idle:      { spin: 0.4, intensity: 0.5, bloom: 0.4 },
+      listening: { spin: 0.9, intensity: 1.0, bloom: 0.7 },
+      thinking:  { spin: 1.6, intensity: 0.9, bloom: 0.55 },
+      speaking:  { spin: 1.1, intensity: 1.4, bloom: 1.0 },
+    };
+    function setState(s){
+      state = s;
+      setSubLabel(s);
+      for (const btn of document.querySelectorAll(".statebar button"))
+        btn.classList.toggle("active", btn.dataset.state === s);
+    }
+    for (const btn of document.querySelectorAll(".statebar button"))
+      btn.addEventListener("click", () => setState(btn.dataset.state));
+    setSubLabel(state);
+
+    // ── Drag-to-orbit camera ──────────────────────────────────────────
+    let targetCam = { x: 0, y: 0 };
+    let dragging = false; let last = { x:0, y:0 };
+    stage.addEventListener("pointerdown", (e)=>{
+      dragging = true; last = { x: e.clientX, y: e.clientY };
+      stage.setPointerCapture(e.pointerId);
+    });
+    stage.addEventListener("pointermove", (e)=>{
+      if (!dragging) return;
+      targetCam.x += (e.clientX - last.x) * 0.005;
+      targetCam.y += (e.clientY - last.y) * 0.005;
+      targetCam.y = Math.max(-0.8, Math.min(0.8, targetCam.y));
+      last = { x: e.clientX, y: e.clientY };
+    });
+    stage.addEventListener("pointerup", ()=>{ dragging = false; });
+
+    function resize(){
+      const w = stage.clientWidth, h = stage.clientHeight;
+      renderer.setSize(w, h); composer.setSize(w, h);
+      camera.aspect = w/h; camera.updateProjectionMatrix();
+    }
+    window.addEventListener("resize", resize);
+
+    const clock = new THREE.Clock();
+    const camAngle = { x: 0, y: 0 };
+    function animate(){
+      const dt = clock.getDelta();
+      const t  = clock.getElapsedTime();
+      const p  = stateParams[state];
+
+      // Update ring shader time + spin per its own axis.
+      for (const r of rings){
+        r.material.uniforms.uTime.value = t;
+        // Rotate around the configured axis at speed * state-multiplier.
+        const q = new THREE.Quaternion().setFromAxisAngle(r.userData.axis, dt * r.userData.speed * p.spin);
+        r.quaternion.premultiply(q);
+      }
+      orb.material.uniforms.uTime.value = t;
+      orb.material.uniforms.uIntensity.value += (p.intensity - orb.material.uniforms.uIntensity.value) * 0.05;
+      orb.scale.setScalar(1 + 0.04 * Math.sin(t * 2.0));
+
+      bloom.strength += (p.bloom - bloom.strength) * 0.05;
+
+      // Camera orbits softly even without input.
+      if (!dragging) targetCam.x += dt * 0.08;
+      camAngle.x += (targetCam.x - camAngle.x) * 0.05;
+      camAngle.y += (targetCam.y - camAngle.y) * 0.05;
+      const radius = 5.5;
+      camera.position.x = Math.sin(camAngle.x) * radius * Math.cos(camAngle.y);
+      camera.position.z = Math.cos(camAngle.x) * radius * Math.cos(camAngle.y);
+      camera.position.y = Math.sin(camAngle.y) * radius;
+      camera.lookAt(0, 0, 0);
+
+      // Labels always face camera.
+      label.lookAt(camera.position);
+      subLabel.lookAt(camera.position);
+
+      composer.render();
+      requestAnimationFrame(animate);
+    }
+    animate();
+  </script>
+</body>
+</html>

@@ -1,0 +1,49 @@
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; background: #07111d; color: #e1f5fe;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  min-height: 100dvh; overflow-x: hidden;
+}
+header {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 18px;
+  background: linear-gradient(180deg, rgba(7,17,29,0.92), rgba(7,17,29,0.55) 80%, transparent);
+}
+header a {
+  color: #4fc3f7; text-decoration: none; font-size: 14px;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+header h1 {
+  margin: 0; font-size: 14px; font-weight: 500; letter-spacing: 0.06em;
+  color: #b0bec5; text-transform: uppercase;
+}
+header .spacer { width: 44px; }
+.stage {
+  width: 100vw; height: 100dvh;
+  display: flex; align-items: center; justify-content: center;
+  touch-action: none;
+}
+canvas { display: block; }
+.statebar {
+  position: fixed; bottom: max(20px, env(safe-area-inset-bottom));
+  left: 50%; transform: translateX(-50%); z-index: 10;
+  display: flex; gap: 6px; padding: 6px;
+  background: rgba(10,22,38,0.9);
+  border: 1px solid #1e3a5f;
+  border-radius: 999px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.statebar button {
+  appearance: none; border: none; background: transparent;
+  color: #78909c; font-size: 12px; letter-spacing: 0.14em;
+  text-transform: uppercase; padding: 8px 14px;
+  border-radius: 999px; cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.statebar button.active {
+  background: rgba(41,182,246,0.18);
+  color: #4fc3f7;
+}
